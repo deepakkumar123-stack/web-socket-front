@@ -7,10 +7,10 @@ import { API_URL } from "./App";
 
 interface ChatPageProps {
   socket: Socket;
+  user: any;
 }
 
-const ChatPage: React.FC<ChatPageProps> = ({ socket }) => {
-  const user = JSON.parse(localStorage.getItem("user") || "{}");
+const ChatPage: React.FC<ChatPageProps> = ({ socket, user }) => {
   const userId = user?._id;
 
   const [users, setUsers] = useState<User[]>([]);
@@ -24,18 +24,17 @@ const ChatPage: React.FC<ChatPageProps> = ({ socket }) => {
       setError("");
 
       try {
-        // const res = await fetch(`${API_URL}/auth`);
+        const token = localStorage.getItem("token");
         const res = await fetch(`${API_URL}/auth`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: "",
+          method: "GET",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
         });
-        const contentType = res.headers.get("content-type");
-        if (!contentType?.includes("application/json")) {
-          const text = await res.text();
-          console.error("Received non-JSON response:", text);
-          setError("Invalid response from server");
-          return;
+
+        if (!res.ok) {
+          throw new Error(`Failed to fetch users: ${res.status}`);
         }
 
         const data = await res.json();
@@ -45,28 +44,58 @@ const ChatPage: React.FC<ChatPageProps> = ({ socket }) => {
       } catch (err: any) {
         console.error("Error fetching users:", err);
         setError(err.message || "Failed to fetch users");
+
+        // Fallback to mock data if API fails
+        const mockUsers: User[] = [
+          { _id: "user1", name: "John Doe", email: "john@example.com" },
+          { _id: "user2", name: "Jane Smith", email: "jane@example.com" },
+          { _id: "user3", name: "Bob Johnson", email: "bob@example.com" },
+        ].filter((u) => u._id !== userId);
+
+        setUsers(mockUsers);
+        if (mockUsers.length > 0) setSelectedUser(mockUsers[0]._id);
       } finally {
         setLoading(false);
       }
     };
 
-    if (userId) fetchUsers();
+    if (userId) {
+      fetchUsers();
+    }
   }, [userId]);
 
-  if (!userId) return <p>Please login first</p>;
+  if (!userId) {
+    return (
+      <div className="flex items-center justify-center h-screen">
+        <p className="text-red-500 text-lg">Please login first</p>
+      </div>
+    );
+  }
 
   return (
-    <div className="flex h-screen">
+    <div className="flex h-screen bg-gray-100">
       <ChatSidebar
         users={users}
         selectedUserId={selectedUser}
         onSelectUser={setSelectedUser}
+        loading={loading}
+        error={error}
       />
-      <div className="flex-1 bg-gray-50">
+      <div className="flex-1 flex flex-col">
         {loading ? (
-          <p className="p-4">Loading users...</p>
+          <div className="flex-1 flex items-center justify-center">
+            <div className="text-center">
+              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500 mx-auto"></div>
+              <p className="mt-2 text-gray-500">Loading users...</p>
+            </div>
+          </div>
         ) : error ? (
-          <p className="p-4 text-red-500">{error}</p>
+          <div className="flex-1 flex items-center justify-center">
+            <div className="text-center">
+              <p className="text-red-500 text-lg">{error}</p>
+              <p className="text-gray-500 mt-2">Using demo data</p>
+            </div>
+          </div>
         ) : selectedUser ? (
           <ChatBox
             currentUserId={userId}
@@ -74,7 +103,13 @@ const ChatPage: React.FC<ChatPageProps> = ({ socket }) => {
             socket={socket}
           />
         ) : (
-          <p className="p-4">No users to chat with</p>
+          <div className="flex-1 flex items-center justify-center">
+            <div className="text-center text-gray-500">
+              <div className="text-6xl mb-4">👥</div>
+              <p className="text-xl">No users available</p>
+              <p className="mt-2">Start by adding some contacts</p>
+            </div>
+          </div>
         )}
       </div>
     </div>

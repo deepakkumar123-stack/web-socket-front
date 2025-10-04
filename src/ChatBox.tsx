@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from "react";
 import { Socket } from "socket.io-client";
 import AudioCall from "./AudioCall";
 import { API_URL } from "./App";
-import type { User } from "./ChatSideBar";
 
 interface Message {
   _id?: string;
@@ -26,8 +25,9 @@ const ChatBox: React.FC<ChatBoxProps> = ({
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [typing, setTyping] = useState(false);
-  const [otherUser, setOtherUser] = useState<User | null>(null);
+  const [otherUser, setOtherUser] = useState<any>(null);
   const [isSocketReady, setIsSocketReady] = useState(false);
+  const [loading, setLoading] = useState(true);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const scrollToBottom = () =>
@@ -68,31 +68,38 @@ const ChatBox: React.FC<ChatBoxProps> = ({
   useEffect(() => {
     const fetchConversation = async () => {
       try {
+        const token = localStorage.getItem("token");
         console.log(
           "📨 Fetching conversation between:",
           currentUserId,
           "and",
           otherUserId
         );
+
         const res = await fetch(
           `${API_URL}/chat/conversation?user1=${currentUserId}&user2=${otherUserId}`,
           {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({}),
+            method: "GET",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`,
+            },
           }
         );
 
-        if (!res.ok) {
-          throw new Error(`HTTP error! status: ${res.status}`);
+        if (res.ok) {
+          const data = await res.json();
+          console.log("✅ Conversation data:", data);
+          setMessages(data || []);
+        } else {
+          console.warn("❌ Could not fetch conversation, using empty messages");
+          setMessages([]);
         }
-
-        const data = await res.json();
-        console.log("✅ Conversation data:", data);
-        setMessages(data || []);
       } catch (err) {
         console.error("❌ Error fetching conversation:", err);
         setMessages([]);
+      } finally {
+        setLoading(false);
       }
     };
 
@@ -100,6 +107,49 @@ const ChatBox: React.FC<ChatBoxProps> = ({
       fetchConversation();
     }
   }, [currentUserId, otherUserId]);
+
+  // Fetch other user info
+  useEffect(() => {
+    const fetchUser = async () => {
+      try {
+        const token = localStorage.getItem("token");
+        console.log("👤 Fetching user info for:", otherUserId);
+
+        const res = await fetch(`${API_URL}/auth/${otherUserId}`, {
+          method: "GET",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+        });
+
+        if (res.ok) {
+          const data = await res.json();
+          console.log("✅ User data:", data);
+          setOtherUser(data.user || data);
+        } else {
+          // Fallback to basic user info
+          setOtherUser({
+            _id: otherUserId,
+            name: `User ${otherUserId}`,
+            email: "user@example.com",
+          });
+        }
+      } catch (err) {
+        console.error("❌ Error fetching user:", err);
+        // Fallback to basic user info
+        setOtherUser({
+          _id: otherUserId,
+          name: `User ${otherUserId}`,
+          email: "user@example.com",
+        });
+      }
+    };
+
+    if (otherUserId) {
+      fetchUser();
+    }
+  }, [otherUserId]);
 
   // Setup message and typing listeners
   useEffect(() => {
@@ -138,35 +188,6 @@ const ChatBox: React.FC<ChatBoxProps> = ({
     scrollToBottom();
   }, [messages]);
 
-  // Fetch other user info
-  useEffect(() => {
-    const fetchUser = async () => {
-      try {
-        console.log("👤 Fetching user info for:", otherUserId);
-        const res = await fetch(`${API_URL}/auth/${otherUserId}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({}),
-        });
-
-        if (!res.ok) {
-          throw new Error(`HTTP error! status: ${res.status}`);
-        }
-
-        const data = await res.json();
-        console.log("✅ User data:", data);
-        setOtherUser(data.user || data); // Handle different response structures
-      } catch (err) {
-        console.error("❌ Error fetching user:", err);
-        setOtherUser(null);
-      }
-    };
-
-    if (otherUserId) {
-      fetchUser();
-    }
-  }, [otherUserId]);
-
   const sendMessage = () => {
     if (!input.trim() || !isSocketReady) return;
 
@@ -199,29 +220,44 @@ const ChatBox: React.FC<ChatBoxProps> = ({
     }
   };
 
+  if (loading) {
+    return (
+      <div className="flex flex-col flex-1 bg-white rounded-l-2xl shadow-xl">
+        <div className="flex-1 flex items-center justify-center">
+          <div className="text-center">
+            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500 mx-auto"></div>
+            <p className="mt-2 text-gray-500">Loading conversation...</p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="flex flex-col flex-1 bg-gray-50 rounded-tl-2xl rounded-tr-2xl shadow-lg">
+    <div className="flex flex-col flex-1 bg-white rounded-l-2xl shadow-xl">
       {/* Header */}
-      <div className="flex items-center justify-between p-4 bg-white border-b border-gray-200 rounded-tl-2xl rounded-tr-2xl">
-        <div className="flex items-center space-x-3">
-          <div className="w-12 h-12 bg-gradient-to-br from-blue-500 to-purple-600 rounded-full flex items-center justify-center font-bold text-white text-lg shadow-md">
-            {otherUser?.name?.[0]?.toUpperCase() ||
-              otherUserId[0]?.toUpperCase() ||
-              "U"}
+      <div className="flex items-center justify-between p-6 bg-gradient-to-r from-blue-500 to-purple-600 text-white rounded-tl-2xl">
+        <div className="flex items-center space-x-4">
+          <div className="w-14 h-14 bg-white bg-opacity-20 rounded-full flex items-center justify-center font-bold text-white text-xl shadow-lg">
+            {otherUser?.name?.[0]?.toUpperCase() || "U"}
           </div>
           <div className="flex flex-col">
-            <span className="font-semibold text-gray-800">
-              {otherUser?.name || otherUserId || "Loading..."}
+            <span className="font-bold text-xl">
+              {otherUser?.name || `User ${otherUserId}`}
             </span>
-            <div className="flex items-center space-x-2 text-xs text-gray-500">
+            <div className="flex items-center space-x-2 text-blue-100">
               <div
-                className={`w-2 h-2 rounded-full ${
-                  isSocketReady ? "bg-green-500" : "bg-gray-400"
-                }`}
+                className={`w-3 h-3 rounded-full ${
+                  isSocketReady ? "bg-green-400" : "bg-yellow-400"
+                } animate-pulse`}
               ></div>
-              <span>{isSocketReady ? "Online" : "Connecting..."}</span>
+              <span className="text-sm">
+                {isSocketReady ? "Online" : "Connecting..."}
+              </span>
               {typing && (
-                <span className="text-blue-500 italic">• typing...</span>
+                <span className="text-sm italic bg-white bg-opacity-20 px-2 py-1 rounded-full">
+                  typing...
+                </span>
               )}
             </div>
           </div>
@@ -238,32 +274,33 @@ const ChatBox: React.FC<ChatBoxProps> = ({
       </div>
 
       {/* Messages Container */}
-      <div className="flex-1 p-4 overflow-y-auto space-y-3 bg-gradient-to-b from-white to-gray-50">
+      <div className="flex-1 p-6 overflow-y-auto space-y-4 bg-gradient-to-b from-gray-50 to-white">
         {messages.length === 0 ? (
-          <div className="text-center text-gray-500 py-8">
-            <div className="text-4xl mb-2">💬</div>
-            <p>No messages yet</p>
-            <p className="text-sm">
-              Start a conversation with {otherUser?.name || otherUserId}
+          <div className="text-center text-gray-500 py-12">
+            <div className="text-6xl mb-4">💬</div>
+            <p className="text-xl font-semibold mb-2">No messages yet</p>
+            <p className="text-gray-600">
+              Start a conversation with{" "}
+              {otherUser?.name || `User ${otherUserId}`}
             </p>
           </div>
         ) : (
           messages.map((msg) => (
             <div
               key={msg._id || Math.random()}
-              className={`max-w-xs lg:max-w-md px-4 py-3 rounded-2xl break-words relative shadow-sm ${
+              className={`max-w-xs lg:max-w-md px-6 py-4 rounded-3xl break-words relative shadow-sm transition-all ${
                 msg.senderId === currentUserId
-                  ? "bg-gradient-to-r from-blue-500 to-blue-600 text-white ml-auto rounded-br-none"
-                  : "bg-white text-gray-800 mr-auto rounded-bl-none border border-gray-200"
+                  ? "bg-gradient-to-r from-blue-500 to-blue-600 text-white ml-auto rounded-br-none transform hover:scale-105"
+                  : "bg-gray-100 text-gray-800 mr-auto rounded-bl-none border border-gray-200 transform hover:scale-105"
               }`}
             >
-              <div className="mb-1">{msg.text}</div>
+              <div className="text-lg mb-2">{msg.text}</div>
               {msg.createdAt && (
                 <div
                   className={`text-xs ${
                     msg.senderId === currentUserId
                       ? "text-blue-100"
-                      : "text-gray-400"
+                      : "text-gray-500"
                   } text-right`}
                 >
                   {new Date(msg.createdAt).toLocaleTimeString([], {
@@ -279,23 +316,27 @@ const ChatBox: React.FC<ChatBoxProps> = ({
       </div>
 
       {/* Input Area */}
-      <div className="p-4 flex items-center border-t border-gray-200 bg-white rounded-bl-2xl rounded-br-2xl">
+      <div className="p-6 flex items-center border-t border-gray-200 bg-white rounded-bl-2xl">
         <input
           type="text"
           value={input}
           onChange={handleInputChange}
           onKeyDown={handleKeyDown}
-          placeholder={isSocketReady ? "Type a message..." : "Connecting..."}
+          placeholder={
+            isSocketReady
+              ? `Message ${otherUser?.name || "user"}...`
+              : "Connecting..."
+          }
           disabled={!isSocketReady}
-          className="flex-1 p-4 rounded-full bg-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-400 focus:border-transparent disabled:bg-gray-200 disabled:cursor-not-allowed transition-all"
+          className="flex-1 p-4 rounded-2xl bg-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-400 focus:border-transparent disabled:bg-gray-200 disabled:cursor-not-allowed transition-all text-lg border-2 border-transparent focus:border-blue-300"
         />
         <button
           onClick={sendMessage}
           disabled={!input.trim() || !isSocketReady}
-          className="ml-3 bg-blue-500 hover:bg-blue-600 disabled:bg-gray-400 disabled:cursor-not-allowed text-white p-3 rounded-full transition-all transform hover:scale-105 disabled:scale-100 shadow-md"
+          className="ml-4 bg-gradient-to-r from-blue-500 to-purple-600 hover:from-blue-600 hover:to-purple-700 disabled:from-gray-400 disabled:to-gray-500 text-white p-4 rounded-2xl transition-all transform hover:scale-105 disabled:scale-100 shadow-lg disabled:shadow-none"
         >
           <svg
-            className="w-5 h-5"
+            className="w-6 h-6"
             fill="none"
             stroke="currentColor"
             viewBox="0 0 24 24"
@@ -309,16 +350,6 @@ const ChatBox: React.FC<ChatBoxProps> = ({
           </svg>
         </button>
       </div>
-
-      {/* Debug Info (remove in production) */}
-      {/* {process.env.NODE_ENV === "development" && (
-        <div className="p-2 bg-gray-800 text-white text-xs">
-          <div>Socket: {socket?.id || "Disconnected"}</div>
-          <div>Ready: {isSocketReady ? "Yes" : "No"}</div>
-          <div>Current User: {currentUserId}</div>
-          <div>Other User: {otherUserId}</div>
-        </div>
-      )} */}
     </div>
   );
 };

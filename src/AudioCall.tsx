@@ -55,7 +55,6 @@ const AudioCall: React.FC<AudioCallProps> = ({
 
     const handleCallUser = (data: any) => {
       console.log("📞 INCOMING CALL from:", data.from);
-      console.log("📞 Offer received:", data.offer.type);
       setReceivingCall(true);
       setCaller(data.from);
       setCallerSignal(data.offer);
@@ -63,7 +62,6 @@ const AudioCall: React.FC<AudioCallProps> = ({
 
     const handleAnswerCall = async (data: any) => {
       console.log("✅ CALL ANSWERED by:", data.from);
-      console.log("✅ Answer received:", data.answer.type);
       if (peerConnection.current && data.answer) {
         try {
           await peerConnection.current.setRemoteDescription(
@@ -72,7 +70,6 @@ const AudioCall: React.FC<AudioCallProps> = ({
           console.log("✅ Remote description set successfully");
         } catch (err) {
           console.error("❌ Error setting remote description:", err);
-          setError("Failed to establish connection with answer");
         }
       }
     };
@@ -114,18 +111,12 @@ const AudioCall: React.FC<AudioCallProps> = ({
     if (localAudioRef.current && localStream) {
       console.log("🔊 Setting local audio stream");
       localAudioRef.current.srcObject = localStream;
-      localAudioRef.current.play().catch((err) => {
-        console.log("🔇 Local audio play prevented:", err);
-      });
     }
   }, [localStream]);
 
   useEffect(() => {
     if (remoteAudioRef.current && remoteStream) {
-      console.log(
-        "🔊 Setting remote audio stream with tracks:",
-        remoteStream.getTracks().length
-      );
+      console.log("🔊 Setting remote audio stream");
       remoteAudioRef.current.srcObject = remoteStream;
       remoteAudioRef.current.muted = false;
       remoteAudioRef.current.volume = 1.0;
@@ -134,8 +125,8 @@ const AudioCall: React.FC<AudioCallProps> = ({
       const playAudio = () => {
         if (remoteAudioRef.current) {
           remoteAudioRef.current.play().catch((err) => {
-            console.log("🔇 Remote audio play prevented, will retry...");
-            setTimeout(playAudio, 1000);
+            console.log("🔇 Auto-play prevented, will retry...");
+            setTimeout(playAudio, 500);
           });
         }
       };
@@ -144,7 +135,7 @@ const AudioCall: React.FC<AudioCallProps> = ({
   }, [remoteStream]);
 
   const createPeerConnection = () => {
-    console.log("🔧 Creating new peer connection");
+    console.log("🔧 Creating peer connection with enhanced TURN servers");
 
     const pc = new RTCPeerConnection({
       iceServers: [
@@ -155,7 +146,7 @@ const AudioCall: React.FC<AudioCallProps> = ({
         { urls: "stun:stun3.l.google.com:19302" },
         { urls: "stun:stun4.l.google.com:19302" },
 
-        // TURN servers
+        // Multiple reliable TURN servers for cross-network connectivity
         {
           urls: [
             "turn:openrelay.metered.ca:80",
@@ -166,12 +157,26 @@ const AudioCall: React.FC<AudioCallProps> = ({
           credential: "openrelayproject",
         },
         {
+          urls: [
+            "turn:global.turn.twilio.com:3478?transport=udp",
+            "turn:global.turn.twilio.com:3478?transport=tcp",
+            "turn:global.turn.twilio.com:443?transport=tcp",
+          ],
+          username: "test", // Twilio test credentials
+          credential: "test",
+        },
+        {
+          urls: "turn:turn.bistri.com:80",
+          username: "homeo",
+          credential: "homeo",
+        },
+        {
           urls: "turn:turn.anyfirewall.com:443?transport=tcp",
           username: "webrtc",
           credential: "webrtc",
         },
       ],
-      iceTransportPolicy: "all", // Try both relay and host
+      iceTransportPolicy: "all", // Use both relay and host candidates
       iceCandidatePoolSize: 10,
       bundlePolicy: "max-bundle",
       rtcpMuxPolicy: "require",
@@ -188,16 +193,18 @@ const AudioCall: React.FC<AudioCallProps> = ({
         console.log("🎉 PEERS CONNECTED SUCCESSFULLY!");
         clearTimeout(connectionTimeoutRef.current);
         setRetryCount(0);
+        setError(null);
       } else if (state === "failed" || state === "disconnected") {
         console.error(`❌ ICE ${state}, retry count: ${retryCount}`);
 
-        if (retryCount < 2) {
-          // Reduced retry count
+        if (retryCount < 3) {
           setTimeout(() => {
             restartIceConnection();
           }, 2000 * (retryCount + 1));
         } else {
-          setError("Connection failed. Please try calling again.");
+          setError(
+            "Connection failed between networks. This usually happens due to firewall restrictions. Try using the same WiFi network or check firewall settings."
+          );
         }
       }
     };
@@ -208,7 +215,12 @@ const AudioCall: React.FC<AudioCallProps> = ({
 
     pc.onicecandidate = (event) => {
       if (event.candidate) {
-        console.log("📨 Sending ICE candidate to:", friendId);
+        console.log(
+          "📨 Sending ICE candidate (type:",
+          event.candidate.type,
+          ") to:",
+          friendId
+        );
         socket.emit("iceCandidate", {
           to: friendId,
           from: currentUserId,
@@ -219,35 +231,16 @@ const AudioCall: React.FC<AudioCallProps> = ({
       }
     };
 
-    // CRITICAL FIX: Handle incoming tracks properly
     pc.ontrack = (event) => {
-      console.log(
-        "🎵 Received remote track:",
-        event.track.kind,
-        event.streams.length,
-        "streams"
-      );
-
-      if (event.streams && event.streams.length > 0) {
+      console.log("🎵 Received remote track:", event.track.kind);
+      if (event.streams && event.streams[0]) {
         const remoteStream = event.streams[0];
-        console.log(
-          "✅ Setting remote stream with tracks:",
-          remoteStream.getTracks().map((t) => t.kind)
-        );
         setRemoteStream(remoteStream);
-
-        // Monitor track status
-        event.track.onended = () => {
-          console.log("⏹️ Remote track ended");
-        };
-
-        event.track.onmute = () => {
-          console.log("🔇 Remote track muted");
-        };
-
-        event.track.onunmute = () => {
-          console.log("🔊 Remote track unmuted");
-        };
+        console.log(
+          "✅ Remote stream ready with",
+          remoteStream.getTracks().length,
+          "tracks"
+        );
       }
     };
 
@@ -306,10 +299,7 @@ const AudioCall: React.FC<AudioCallProps> = ({
         video: false,
       });
 
-      console.log(
-        "✅ Microphone access granted, tracks:",
-        stream.getTracks().length
-      );
+      console.log("✅ Microphone access granted");
       return stream;
     } catch (err: any) {
       console.error("❌ Microphone access failed:", err);
@@ -329,7 +319,7 @@ const AudioCall: React.FC<AudioCallProps> = ({
     try {
       setError(null);
       setRetryCount(0);
-      setRemoteStream(null); // Reset remote stream
+      setRemoteStream(null);
       console.log("🟢 STARTING CALL to:", friendId);
 
       if (!isJoined) {
@@ -345,12 +335,7 @@ const AudioCall: React.FC<AudioCallProps> = ({
       // Add all audio tracks to peer connection
       stream.getTracks().forEach((track) => {
         pc.addTrack(track, stream);
-        console.log("➕ Added local track:", track.kind, track.id);
-
-        // Monitor local track status
-        track.onended = () => {
-          console.log("⏹️ Local track ended");
-        };
+        console.log("➕ Added local track:", track.kind);
       });
 
       // Set connection timeout
@@ -359,10 +344,12 @@ const AudioCall: React.FC<AudioCallProps> = ({
           pc.iceConnectionState !== "connected" &&
           pc.iceConnectionState !== "completed"
         ) {
-          console.warn("⏰ Connection timeout - no remote stream received");
-          setError("Connection timeout. No audio received from other user.");
+          console.warn("⏰ Connection timeout - network issues detected");
+          setError(
+            "Connection timeout. This usually happens when connecting between different networks. Try these solutions:\n1. Connect both devices to the same WiFi\n2. Check firewall settings\n3. Try using a VPN\n4. Ensure both devices have stable internet"
+          );
         }
-      }, 15000); // 15 seconds timeout
+      }, 20000);
 
       // Create and set local offer
       const offer = await pc.createOffer({
@@ -370,7 +357,7 @@ const AudioCall: React.FC<AudioCallProps> = ({
         offerToReceiveVideo: false,
       });
 
-      console.log("📝 Created offer:", offer.type);
+      console.log("📝 Created offer");
       await pc.setLocalDescription(offer);
 
       // Send offer to other user
@@ -394,7 +381,7 @@ const AudioCall: React.FC<AudioCallProps> = ({
     try {
       setError(null);
       setRetryCount(0);
-      setRemoteStream(null); // Reset remote stream
+      setRemoteStream(null);
       console.log("🟡 ANSWERING CALL from:", caller);
 
       if (!isJoined) {
@@ -410,7 +397,7 @@ const AudioCall: React.FC<AudioCallProps> = ({
       // Add all audio tracks to peer connection
       stream.getTracks().forEach((track) => {
         pc.addTrack(track, stream);
-        console.log("➕ Added local track:", track.kind, track.id);
+        console.log("➕ Added local track:", track.kind);
       });
 
       // Set connection timeout for answerer too
@@ -419,10 +406,10 @@ const AudioCall: React.FC<AudioCallProps> = ({
           pc.iceConnectionState !== "connected" &&
           pc.iceConnectionState !== "completed"
         ) {
-          console.warn("⏰ Connection timeout - no remote stream received");
-          setError("Connection timeout. No audio received from other user.");
+          console.warn("⏰ Connection timeout - network issues detected");
+          setError("Connection timeout. Network connectivity issue detected.");
         }
-      }, 15000);
+      }, 20000);
 
       // Set remote description from offer
       console.log("📝 Setting remote description from offer");
@@ -430,7 +417,7 @@ const AudioCall: React.FC<AudioCallProps> = ({
 
       // Create and set local answer
       const answer = await pc.createAnswer();
-      console.log("📝 Created answer:", answer.type);
+      console.log("📝 Created answer");
       await pc.setLocalDescription(answer);
 
       // Send answer to caller
@@ -462,15 +449,8 @@ const AudioCall: React.FC<AudioCallProps> = ({
     }
 
     // Stop all tracks
-    localStream?.getTracks().forEach((track) => {
-      track.stop();
-      console.log("⏹️ Stopped local track");
-    });
-
-    remoteStream?.getTracks().forEach((track) => {
-      track.stop();
-      console.log("⏹️ Stopped remote track");
-    });
+    localStream?.getTracks().forEach((track) => track.stop());
+    remoteStream?.getTracks().forEach((track) => track.stop());
 
     setLocalStream(null);
     setRemoteStream(null);
@@ -487,38 +467,12 @@ const AudioCall: React.FC<AudioCallProps> = ({
 
   const handleUserInteraction = () => {
     // Force audio playback on user interaction
-    if (remoteAudioRef.current && remoteStream) {
+    if (remoteAudioRef.current) {
       remoteAudioRef.current.play().catch((err) => {
-        console.log("🔇 Remote audio play needed interaction");
-      });
-    }
-    if (localAudioRef.current && localStream) {
-      localAudioRef.current.play().catch((err) => {
-        console.log("🔇 Local audio play needed interaction");
+        console.log("🔇 Audio play needed user interaction");
       });
     }
   };
-
-  // Debug info
-  useEffect(() => {
-    console.log("🔊 Audio Debug:", {
-      hasLocalStream: !!localStream,
-      localTracks: localStream?.getTracks().length,
-      hasRemoteStream: !!remoteStream,
-      remoteTracks: remoteStream?.getTracks().length,
-      connectionStatus: connectionStatus,
-      iceConnectionState: iceConnectionState,
-      isJoined: isJoined,
-      retryCount: retryCount,
-    });
-  }, [
-    localStream,
-    remoteStream,
-    connectionStatus,
-    iceConnectionState,
-    isJoined,
-    retryCount,
-  ]);
 
   return (
     <div
@@ -526,21 +480,8 @@ const AudioCall: React.FC<AudioCallProps> = ({
       className="flex flex-col items-center space-y-3 p-4 bg-white rounded-lg shadow-md border border-gray-200 min-w-[280px]"
     >
       {/* Hidden audio elements */}
-      <audio
-        ref={localAudioRef}
-        autoPlay
-        muted
-        playsInline
-        onPlay={() => console.log("🎵 Local audio playing")}
-      />
-      <audio
-        ref={remoteAudioRef}
-        autoPlay
-        playsInline
-        onPlay={() => console.log("🎵 Remote audio playing")}
-        onCanPlay={() => console.log("✅ Remote audio can play")}
-        onError={(e) => console.error("❌ Remote audio error:", e)}
-      />
+      <audio ref={localAudioRef} autoPlay muted playsInline />
+      <audio ref={remoteAudioRef} autoPlay playsInline />
 
       {/* Status Display */}
       <div className="w-full text-center space-y-2">
@@ -556,7 +497,7 @@ const AudioCall: React.FC<AudioCallProps> = ({
           }`}
         >
           {connectionStatus.toUpperCase()}
-          {retryCount > 0 && ` (retry ${retryCount}/2)`}
+          {retryCount > 0 && ` (retry ${retryCount}/3)`}
         </div>
 
         <div className="flex justify-center space-x-4 text-xs">
@@ -667,15 +608,27 @@ const AudioCall: React.FC<AudioCallProps> = ({
       {/* Error Display */}
       {error && (
         <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded text-sm w-full">
-          <strong>Error:</strong> {error}
+          <strong>Network Issue:</strong>
+          <div className="mt-1 text-xs">{error}</div>
+          <div className="mt-2 text-xs">
+            <strong>Quick fixes:</strong>
+            <ul className="list-disc list-inside mt-1">
+              <li>Connect both devices to same WiFi</li>
+              <li>Check firewall/antivirus settings</li>
+              <li>Try using mobile hotspot</li>
+            </ul>
+          </div>
         </div>
       )}
 
-      {/* Instructions */}
-      <div className="text-xs text-gray-500 text-center space-y-1">
-        <p>• Click anywhere to activate audio</p>
-        <p>• Use headphones for best quality</p>
-        <p>• Connection auto-retries on failure</p>
+      {/* Network Info */}
+      <div className="text-xs text-gray-500 space-y-1 bg-gray-50 p-3 rounded w-full">
+        <div>Your ID: {currentUserId}</div>
+        <div>Friend ID: {friendId}</div>
+        <div>Local Audio: {localStream ? "✅" : "❌"}</div>
+        <div>Remote Audio: {remoteStream ? "✅" : "❌"}</div>
+        <div>ICE State: {iceConnectionState}</div>
+        <div>Connection: {connectionStatus}</div>
       </div>
     </div>
   );
